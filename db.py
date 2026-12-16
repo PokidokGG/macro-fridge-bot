@@ -30,6 +30,18 @@ async def init_db():
             )
         """)
         await db.execute("""
+            CREATE TABLE IF NOT EXISTS daily_intake (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                meal_name TEXT,
+                kcal REAL DEFAULT 0,
+                protein REAL DEFAULT 0,
+                fat REAL DEFAULT 0,
+                carbs REAL DEFAULT 0,
+                eaten_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
             CREATE TABLE IF NOT EXISTS transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -50,6 +62,18 @@ async def init_db():
             )
         """)
         await db.commit()
+
+
+def calc_item_macros(item: dict) -> dict:
+    """Считает КБЖВ для конкретного количества продукта (учитывая g/ml против pcs)."""
+    qty = float(item.get("quantity", 0))
+    multiplier = qty if item.get("unit") == "pcs" else qty / 100.0
+    return {
+        "kcal": round(float(item.get("kcal_100g", 0)) * multiplier, 1),
+        "protein": round(float(item.get("protein_100g", 0)) * multiplier, 1),
+        "fat": round(float(item.get("fat_100g", 0)) * multiplier, 1),
+        "carbs": round(float(item.get("carbs_100g", 0)) * multiplier, 1),
+    }
 
 
 async def upsert_fridge_items(user_id: int, items: list[dict]):
@@ -87,12 +111,66 @@ async def upsert_fridge_items(user_id: int, items: list[dict]):
         await db.commit()
 
 
+async def deduct_fridge_items(
+    user_id: int, items: list[dict], meal_name: str = "Приём пищи"
+) -> dict:
+    """Списывает использованные продукты из холодильника и записывает КБЖВ за день."""
+    total_macros = {"kcal": 0.0, "protein": 0.0, "fat": 0.0, "carbs": 0.0}
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,)
+        )
+        for item in items:
+            macros = calc_item_macros(item)
+            for k in total_macros:
+                total_macros[k] += macros[k]
+
+            name = item["canonical_name"].strip().capitalize()
+            qty = float(item.get("quantity", 0))
+            if qty > 0:
+                await db.execute(
+                    """
+                    UPDATE fridge_items
+                    SET quantity = MAX(0, quantity - ?),
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = ? AND LOWER(canonical_name) = LOWER(?)
+                    """,
+                    (qty, user_id, name),
+                )
+
+        # Удаляем позиции, которые закончились (0 г / 0 шт)
+        await db.execute(
+            "DELETE FROM fridge_items WHERE user_id = ? AND quantity <= 0",
+            (user_id,),
+        )
+
+        await db.execute(
+            """
+            INSERT INTO daily_intake (user_id, meal_name, kcal, protein, fat, carbs)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                meal_name,
+                round(total_macros["kcal"], 1),
+                round(total_macros["protein"], 1),
+                round(total_macros["fat"], 1),
+                round(total_macros["carbs"], 1),
+            ),
+        )
+        await db.commit()
+
+    return {k: round(v, 1) for k, v in total_macros.items()}
+
+
 async def get_fridge_items(user_id: int) -> list[dict]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
             """
-            SELECT canonical_name, category, quantity, unit, protein_100g, kcal_100g
+            SELECT canonical_name, category, quantity, unit,
+                   kcal_100g, protein_100g, fat_100g, carbs_100g
             FROM fridge_items
             WHERE user_id = ? AND quantity > 0
             ORDER BY category, canonical_name
@@ -103,10 +181,59 @@ async def get_fridge_items(user_id: int) -> list[dict]:
         return [dict(row) for row in rows]
 
 
+async def get_today_progress(user_id: int) -> dict:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,)
+        )
+        db.row_factory = aiosqlite.Row
+        user_cur = await db.execute(
+            "SELECT daily_protein_goal, daily_kcal_goal FROM users WHERE user_id = ?",
+            (user_id,),
+        )
+        user_row = await user_cur.fetchone()
+
+        intake_cur = await db.execute(
+            """
+            SELECT COALESCE(SUM(kcal), 0) as kcal,
+                   COALESCE(SUM(protein), 0) as protein,
+                   COALESCE(SUM(fat), 0) as fat,
+                   COALESCE(SUM(carbs), 0) as carbs
+            FROM daily_intake
+            WHERE user_id = ? AND date(eaten_at, 'localtime') = date('now', 'localtime')
+            """,
+            (user_id,),
+        )
+        intake_row = await intake_cur.fetchone()
+
+        return {
+            "kcal": round(intake_row["kcal"], 1),
+            "protein": round(intake_row["protein"], 1),
+            "fat": round(intake_row["fat"], 1),
+            "carbs": round(intake_row["carbs"], 1),
+            "protein_goal": user_row["daily_protein_goal"],
+            "kcal_goal": user_row["daily_kcal_goal"],
+        }
+
+
+async def set_user_goals(user_id: int, protein_goal: float, kcal_goal: float):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            """
+            INSERT INTO users (user_id, daily_protein_goal, daily_kcal_goal)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                daily_protein_goal = excluded.daily_protein_goal,
+                daily_kcal_goal = excluded.daily_kcal_goal
+            """,
+            (user_id, protein_goal, kcal_goal),
+        )
+        await db.commit()
+
+
 async def save_receipt_transactions(
     user_id: int, store_name: str, items: list[dict], fallback_total: float | None
 ):
-    """Сохраняет расходы с чека в разрезе категорий продуктов."""
     category_totals: dict[str, float] = defaultdict(float)
 
     for item in items:
@@ -139,7 +266,6 @@ async def save_receipt_transactions(
 
 
 async def get_weekly_stats(user_id: int) -> list[dict]:
-    """Возвращает расходы по категориям за последние 7 дней."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
