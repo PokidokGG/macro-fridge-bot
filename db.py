@@ -1,4 +1,5 @@
 import aiosqlite
+from collections import defaultdict
 
 DB_PATH = "fridge.db"
 
@@ -57,6 +58,8 @@ async def upsert_fridge_items(user_id: int, items: list[dict]):
             "INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,)
         )
         for item in items:
+            if not item.get("is_food", True):
+                continue
             name = item["canonical_name"].strip().capitalize()
             await db.execute(
                 """
@@ -93,6 +96,59 @@ async def get_fridge_items(user_id: int) -> list[dict]:
             FROM fridge_items
             WHERE user_id = ? AND quantity > 0
             ORDER BY category, canonical_name
+            """,
+            (user_id,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+
+async def save_receipt_transactions(
+    user_id: int, store_name: str, items: list[dict], fallback_total: float | None
+):
+    """Сохраняет расходы с чека в разрезе категорий продуктов."""
+    category_totals: dict[str, float] = defaultdict(float)
+
+    for item in items:
+        price = item.get("price") or 0.0
+        if price > 0:
+            category_totals[item["category"]] += float(price)
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,)
+        )
+        if category_totals:
+            for category, amount in category_totals.items():
+                await db.execute(
+                    """
+                    INSERT INTO transactions (user_id, store_name, total_amount, category)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (user_id, store_name or "Магазин", round(amount, 2), category),
+                )
+        elif fallback_total and fallback_total > 0:
+            await db.execute(
+                """
+                INSERT INTO transactions (user_id, store_name, total_amount, category)
+                VALUES (?, ?, ?, ?)
+                """,
+                (user_id, store_name or "Магазин", round(fallback_total, 2), "other"),
+            )
+        await db.commit()
+
+
+async def get_weekly_stats(user_id: int) -> list[dict]:
+    """Возвращает расходы по категориям за последние 7 дней."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            """
+            SELECT category, SUM(total_amount) as spent
+            FROM transactions
+            WHERE user_id = ? AND created_at >= datetime('now', '-7 days')
+            GROUP BY category
+            ORDER BY spent DESC
             """,
             (user_id,),
         )
