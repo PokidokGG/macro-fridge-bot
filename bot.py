@@ -24,9 +24,17 @@ from db import (
     set_user_goals,
     save_receipt_transactions,
     get_weekly_stats,
+    save_promos,
+    get_cached_promos,
 )
 from vision import analyze_photo
 from chef import parse_eaten_text, generate_recipes
+from promos import (
+    STORES,
+    fetch_store_promos,
+    format_promos_message,
+    build_promos_keyboard,
+)
 
 logging.basicConfig(level=logging.INFO)
 
@@ -72,7 +80,8 @@ async def cmd_start(message: Message):
         "/recipe — подобрать рецепт из того, что есть дома\n"
         "/today — съеденный белок и калории за сегодня\n"
         "/goal 160 2500 — задать цель (белок в граммах и ккал)\n"
-        "/stats — расходы на еду за неделю",
+        "/stats — расходы на еду за неделю\n"
+        "/promos — скидки на белок в Biedronka и Lidl",
         parse_mode="HTML",
     )
 
@@ -135,6 +144,82 @@ async def cmd_stats(message: Message):
         lines.append(f"• {label}: <b>{row['spent']:.2f} zł</b>")
     lines.append(f"\n<b>Итого:</b> {total:.2f} zł")
     await message.answer("\n".join(lines), parse_mode="HTML")
+
+
+async def show_store_promos(
+    message: Message,
+    user_id: int,
+    store_key: str = "biedronka",
+    force_refresh: bool = False,
+    edit_existing: bool = False,
+):
+    store = STORES[store_key]
+    kb = build_promos_keyboard(store_key)
+    fridge_items = await get_fridge_items(user_id)
+
+    if not force_refresh:
+        cached = await get_cached_promos(store["name"], max_age_hours=12)
+        if cached:
+            text = format_promos_message(store_key, cached, fridge_items)
+            if edit_existing:
+                await message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+            else:
+                await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            return
+
+    loading_text = f"{store['emoji']} Проверяю свежие газетки {store['name']}..."
+    if edit_existing:
+        await message.edit_text(loading_text)
+        target_msg = message
+    else:
+        target_msg = await message.answer(loading_text)
+
+    try:
+        fresh = await fetch_store_promos(store_key)
+        if fresh:
+            await save_promos(fresh, store["name"])
+        text = format_promos_message(store_key, fresh, fridge_items)
+        await target_msg.edit_text(text, reply_markup=kb, parse_mode="HTML")
+    except Exception as e:
+        logging.exception(f"Ошибка при загрузке акций {store['name']}")
+        await target_msg.edit_text(f"Не удалось загрузить акции {store['name']}: {e}")
+
+
+@dp.message(Command("promos"))
+async def cmd_promos(message: Message):
+    await show_store_promos(message, message.from_user.id, store_key="biedronka")
+
+
+@dp.callback_query(F.data.startswith("promo_store:"))
+async def switch_promo_store_callback(callback: CallbackQuery):
+    store_key = callback.data.split(":", 1)[1]
+    if store_key not in STORES:
+        await callback.answer("Магазин не найден")
+        return
+    await callback.answer()
+    await show_store_promos(
+        callback.message,
+        callback.from_user.id,
+        store_key=store_key,
+        force_refresh=False,
+        edit_existing=True,
+    )
+
+
+@dp.callback_query(F.data.startswith("promo_refresh:"))
+async def refresh_promos_callback(callback: CallbackQuery):
+    store_key = callback.data.split(":", 1)[1]
+    if store_key not in STORES:
+        await callback.answer("Магазин не найден")
+        return
+    await callback.answer("Обновляю скидки...")
+    await show_store_promos(
+        callback.message,
+        callback.from_user.id,
+        store_key=store_key,
+        force_refresh=True,
+        edit_existing=True,
+    )
 
 
 @dp.message(Command("recipe"))

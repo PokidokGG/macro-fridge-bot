@@ -1,5 +1,6 @@
 import aiosqlite
 from collections import defaultdict
+from datetime import datetime, timedelta
 
 DB_PATH = "fridge.db"
 
@@ -61,6 +62,19 @@ async def init_db():
                 valid_until TEXT
             )
         """)
+        for col_sql in [
+            "ALTER TABLE promos ADD COLUMN protein_100g REAL DEFAULT 0",
+            "ALTER TABLE promos ADD COLUMN fetched_at TEXT",
+            "ALTER TABLE promos ADD COLUMN regular_price REAL",
+            "ALTER TABLE promos ADD COLUMN promo_type TEXT",
+            "ALTER TABLE promos ADD COLUMN price_unit TEXT",
+            "ALTER TABLE promos ADD COLUMN leaflet_id TEXT",
+        ]:
+            try:
+                await db.execute(col_sql)
+            except Exception:
+                pass
+
         await db.commit()
 
 
@@ -139,7 +153,6 @@ async def deduct_fridge_items(
                     (qty, user_id, name),
                 )
 
-        # Удаляем позиции, которые закончились (0 г / 0 шт)
         await db.execute(
             "DELETE FROM fridge_items WHERE user_id = ? AND quantity <= 0",
             (user_id,),
@@ -280,3 +293,68 @@ async def get_weekly_stats(user_id: int) -> list[dict]:
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
+
+
+async def save_promos(promos: list[dict], store_name: str = "Biedronka"):
+    """Обновляет кэш акций магазина в базе вместе с leaflet_id."""
+    now_iso = datetime.now().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM promos WHERE store_name = ?", (store_name,))
+        for p in promos:
+            await db.execute(
+                """
+                INSERT INTO promos (
+                    store_name, product_name, promo_price, regular_price,
+                    promo_type, price_unit, promo_condition, valid_until,
+                    protein_100g, fetched_at, leaflet_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    store_name,
+                    p["product_name"],
+                    p.get("promo_price"),
+                    p.get("regular_price"),
+                    p.get("promo_type", ""),
+                    p.get("price_unit", ""),
+                    p.get("promo_condition", ""),
+                    p.get("valid_until", ""),
+                    p.get("protein_100g", 0.0),
+                    now_iso,
+                    p.get("leaflet_id", ""),
+                ),
+            )
+        await db.commit()
+
+
+async def get_cached_promos(
+    store_name: str = "Biedronka", max_age_hours: int = 12
+) -> list[dict]:
+    """Возвращает свежие акции из базы, если они от реальной газетки Blix и не устарели."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            """
+            SELECT product_name, promo_price, regular_price, promo_type,
+                   price_unit, promo_condition, valid_until, protein_100g,
+                   fetched_at, leaflet_id
+            FROM promos
+            WHERE store_name = ?
+            ORDER BY protein_100g DESC, id ASC
+            """,
+            (store_name,),
+        )
+        rows = [dict(r) for r in await cursor.fetchall()]
+
+    # Старые записи без leaflet_id считаем устаревшими и перезаписываем газеткой с Blix
+    if not rows or not rows[0].get("fetched_at") or not rows[0].get("leaflet_id"):
+        return []
+
+    try:
+        fetched_dt = datetime.fromisoformat(rows[0]["fetched_at"])
+        if datetime.now() - fetched_dt > timedelta(hours=max_age_hours):
+            return []
+    except ValueError:
+        return []
+
+    return rows
