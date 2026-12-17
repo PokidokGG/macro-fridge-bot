@@ -182,7 +182,7 @@ async def get_fridge_items(user_id: int) -> list[dict]:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
             """
-            SELECT canonical_name, category, quantity, unit,
+            SELECT id, canonical_name, category, quantity, unit,
                    kcal_100g, protein_100g, fat_100g, carbs_100g
             FROM fridge_items
             WHERE user_id = ? AND quantity > 0
@@ -192,6 +192,57 @@ async def get_fridge_items(user_id: int) -> list[dict]:
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
+
+
+async def update_fridge_item_quantity(
+    user_id: int, item_id: int, quantity: float
+) -> dict | None:
+    """Обновляет остаток продукта; если <= 0, удаляет позицию."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        if quantity <= 0:
+            cur = await db.execute(
+                "DELETE FROM fridge_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
+            await db.commit()
+            if cur.rowcount == 0:
+                return None
+            return {"deleted": True, "id": item_id}
+
+        cur = await db.execute(
+            """
+            UPDATE fridge_items
+            SET quantity = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND user_id = ?
+            """,
+            (round(quantity, 1), item_id, user_id),
+        )
+        await db.commit()
+        if cur.rowcount == 0:
+            return None
+
+        db.row_factory = aiosqlite.Row
+        row_cur = await db.execute(
+            """
+            SELECT id, canonical_name, category, quantity, unit,
+                   kcal_100g, protein_100g, fat_100g, carbs_100g
+            FROM fridge_items
+            WHERE id = ? AND user_id = ?
+            """,
+            (item_id, user_id),
+        )
+        row = await row_cur.fetchone()
+        return dict(row) if row else None
+
+
+async def delete_fridge_item(user_id: int, item_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "DELETE FROM fridge_items WHERE id = ? AND user_id = ?",
+            (item_id, user_id),
+        )
+        await db.commit()
+        return cur.rowcount > 0
 
 
 async def get_today_progress(user_id: int) -> dict:
@@ -227,6 +278,36 @@ async def get_today_progress(user_id: int) -> dict:
             "protein_goal": user_row["daily_protein_goal"],
             "kcal_goal": user_row["daily_kcal_goal"],
         }
+
+
+async def get_today_meals(user_id: int) -> list[dict]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            """
+            SELECT id, meal_name, kcal, protein, fat, carbs,
+                   strftime('%H:%M', eaten_at, 'localtime') as time_str
+            FROM daily_intake
+            WHERE user_id = ? AND date(eaten_at, 'localtime') = date('now', 'localtime')
+            ORDER BY id DESC
+            """,
+            (user_id,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+
+async def delete_today_meal(user_id: int, meal_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            """
+            DELETE FROM daily_intake
+            WHERE id = ? AND user_id = ? AND date(eaten_at, 'localtime') = date('now', 'localtime')
+            """,
+            (meal_id, user_id),
+        )
+        await db.commit()
+        return cur.rowcount > 0
 
 
 async def set_user_goals(user_id: int, protein_goal: float, kcal_goal: float):
@@ -346,7 +427,6 @@ async def get_cached_promos(
         )
         rows = [dict(r) for r in await cursor.fetchall()]
 
-    # Старые записи без leaflet_id считаем устаревшими и перезаписываем газеткой с Blix
     if not rows or not rows[0].get("fetched_at") or not rows[0].get("leaflet_id"):
         return []
 

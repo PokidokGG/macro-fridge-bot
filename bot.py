@@ -13,6 +13,8 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
+    WebAppInfo,
+    MenuButtonWebApp,
 )
 from db import (
     init_db,
@@ -38,6 +40,7 @@ from promos import (
 
 logging.basicConfig(level=logging.INFO)
 
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 bot = Bot(token=os.getenv("BOT_TOKEN"))
 dp = Dispatcher()
 
@@ -65,14 +68,30 @@ def format_progress_text(progress: dict) -> str:
     )
 
 
+def get_webapp_keyboard() -> InlineKeyboardMarkup | None:
+    if not WEBAPP_URL.startswith("https://"):
+        return None
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Открыть MacroFridge",
+                    web_app=WebAppInfo(url=WEBAPP_URL),
+                )
+            ]
+        ]
+    )
+
+
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
+    kb = get_webapp_keyboard()
     await message.answer(
         "Привет! Я <b>MacroFridge</b> — твой умный холодильник и трекер белка.\n\n"
-        "📸 <b>Отправь любое фото:</b>\n"
+        "📸 <b>Отправь любое фото прямо сюда или в мини-приложение:</b>\n"
         "• <b>Чек из магазина</b> → расшифрую товары, солью с остатками и запишу траты\n"
         "• <b>Полки холодильника</b> → добавлю продукты в запасы\n"
-        "• <b>Тарелку с готовой едой</b> → разложу на ингредиенты, спишу из холодильника и запишу белок\n\n"
+        "• <b>Тарелку с готовой едой</b> → спишу ингредиенты и запишу белок\n\n"
         "✍️ <b>Или просто напиши текстом:</b>\n"
         "<i>«съел 3 яйца и 150г куриного филе»</i>\n\n"
         "<b>Команды:</b>\n"
@@ -82,6 +101,7 @@ async def cmd_start(message: Message):
         "/goal 160 2500 — задать цель (белок в граммах и ккал)\n"
         "/stats — расходы на еду за неделю\n"
         "/promos — скидки на белок в Biedronka и Lidl",
+        reply_markup=kb,
         parse_mode="HTML",
     )
 
@@ -554,6 +574,14 @@ async def cancel_scan_callback(callback: CallbackQuery):
 
 async def main():
     await init_db()
+    if WEBAPP_URL.startswith("https://"):
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(
+                text="MacroFridge",
+                web_app=WebAppInfo(url=WEBAPP_URL),
+            )
+        )
+        logging.info(f"Mini App привязано к кнопке меню: {WEBAPP_URL}")
     await dp.start_polling(bot)
 
 

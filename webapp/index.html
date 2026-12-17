@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>MacroFridge</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/static/style.css?v=1" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Шапка в стиле D2Helper -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-title">MacroFridge</span>
+        <span class="brand-sub" id="header-sub">Умный холодильник и белок</span>
+      </div>
+      <div class="avatar-wrap" id="user-avatar">M</div>
+    </header>
+
+    <!-- Контент вкладок -->
+    <main class="content">
+      <section class="tab-view active" id="tab-home">
+        <div class="card hero-card">
+          <div class="hero-ring-wrap">
+            <svg class="ring-svg" viewBox="0 0 120 120">
+              <circle class="ring-bg" cx="60" cy="60" r="50" />
+              <circle class="ring-fill" id="protein-ring" cx="60" cy="60" r="50" />
+            </svg>
+            <div class="ring-center">
+              <span class="ring-val" id="hero-protein">0</span>
+              <span class="ring-lbl" id="hero-protein-goal">/ 150 г</span>
+            </div>
+          </div>
+          <div class="hero-stats">
+            <div class="hero-eyebrow">БЕЛОК ЗА СЕГОДНЯ</div>
+            <div class="hero-kcal"><span id="hero-kcal">0</span> <small id="hero-kcal-goal">/ 2400 ккал</small></div>
+            <div class="mini-bar"><div class="mini-bar-fill kcal" id="kcal-bar"></div></div>
+            <div class="macro-chips">
+              <span class="chip">Ж: <b id="hero-fat">0</b>г</span>
+              <span class="chip">У: <b id="hero-carbs">0</b>г</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-grid">
+          <button class="action-card primary" id="btn-scan-photo">
+            <div class="action-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            </div>
+            <div class="action-title">Скан фото</div>
+            <div class="action-desc">Чек, полки или тарелка</div>
+          </button>
+          <button class="action-card" id="btn-log-text">
+            <div class="action-icon soft">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </div>
+            <div class="action-title">Записать еду</div>
+            <div class="action-desc">«3 яйца и 150г курицы»</div>
+          </button>
+        </div>
+
+        <div class="stat-strip">
+          <button class="strip-item" data-jump="fridge">
+            <span class="strip-val" id="strip-fridge-count">0</span>
+            <span class="strip-lbl">позиций дома</span>
+          </button>
+          <button class="strip-item" data-jump="fridge">
+            <span class="strip-val warn" id="strip-low-count">0</span>
+            <span class="strip-lbl">заканчивается</span>
+          </button>
+          <button class="strip-item" data-jump="profile">
+            <span class="strip-val accent" id="strip-weekly-spent">0 zł</span>
+            <span class="strip-lbl">за 7 дней</span>
+          </button>
+        </div>
+
+        <div class="section-head">
+          <h2>Съедено сегодня</h2>
+        </div>
+        <div id="today-meals-list" class="stack-list"></div>
+      </section>
+
+      <!-- Вкладка: Запасы -->
+      <section class="tab-view" id="tab-fridge">
+        <div class="section-head">
+          <h2>Холодильник</h2>
+          <button class="pill-btn" id="btn-fridge-scan">+ По фото</button>
+        </div>
+        <div class="chips-row" id="fridge-filters"></div>
+        <div id="fridge-list" class="stack-list"></div>
+      </section>
+
+      <!-- Вкладка: Рецепты -->
+      <section class="tab-view" id="tab-recipes">
+        <div class="section-head">
+          <h2>Шеф из остатков</h2>
+        </div>
+        <div class="card recipe-form">
+          <input type="text" id="recipe-wish" class="text-input" placeholder="Например: 55г белка за 15 минут" />
+          <button class="primary-btn full" id="btn-gen-recipes">Подобрать 2 рецепта</button>
+        </div>
+        <div id="recipes-list" class="stack-list"></div>
+      </section>
+
+      <!-- Вкладка: Скидки -->
+      <section class="tab-view" id="tab-promos">
+        <div class="section-head">
+          <h2>Скидки на белок</h2>
+          <button class="pill-btn" id="btn-refresh-promos">↻ Обновить</button>
+        </div>
+        <div class="segmented" id="store-tabs"></div>
+        <div class="promo-meta" id="promo-meta"></div>
+        <div id="promos-list" class="stack-list"></div>
+      </section>
+
+      <!-- Вкладка: Профиль -->
+      <section class="tab-view" id="tab-profile">
+        <div class="card profile-head">
+          <div class="avatar-lg" id="profile-avatar">M</div>
+          <div>
+            <div class="profile-name" id="profile-name">Атлет</div>
+            <div class="muted">Личная статистика и нормы</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Расходы за 7 дней</h3>
+            <span class="total-badge" id="stats-total">0.00 zł</span>
+          </div>
+          <div id="stats-bars" class="stats-bars"></div>
+        </div>
+
+        <div class="card">
+          <h3>Дневная цель</h3>
+          <div class="form-row">
+            <label>
+              <span>Белок (г)</span>
+              <input type="number" id="goal-protein" class="text-input" min="20" max="400" />
+            </label>
+            <label>
+              <span>Калории (ккал)</span>
+              <input type="number" id="goal-kcal" class="text-input" min="800" max="8000" />
+            </label>
+          </div>
+          <button class="primary-btn full" id="btn-save-goals">Сохранить цель</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Плавающее нижнее меню (как в D2Helper) -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+        <span>Главная</span>
+      </button>
+      <button class="nav-btn" data-tab="fridge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="3"/><line x1="4" y1="10" x2="20" y2="10"/><line x1="8" y1="6" x2="8" y2="7"/><line x1="8" y1="14" x2="8" y2="16"/></svg>
+        <span>Запасы</span>
+      </button>
+      <button class="nav-btn" data-tab="recipes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.2H22l-6 4.4 2.3 7.2L12 16.4 5.7 20.8 8 13.6 2 9.2h7.6z"/></svg>
+        <span>Рецепты</span>
+      </button>
+      <button class="nav-btn" data-tab="promos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>
+        <span>Скидки</span>
+      </button>
+      <button class="nav-btn" data-tab="profile">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+        <span>Профиль</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Скрытый input для камеры/галереи -->
+  <input type="file" id="photo-input" accept="image/*" hidden />
+
+  <!-- Модалка текстового списания -->
+  <div class="sheet-backdrop" id="text-sheet">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <h3>Что ты съел?</h3>
+      <p class="muted">Например: «съел 3 яйца, 150г куриного филе и яблоко»</p>
+      <textarea id="meal-text-input" class="text-input area" rows="3" placeholder="Опиши приём пищи..."></textarea>
+      <div class="sheet-actions">
+        <button class="ghost-btn" data-close="text-sheet">Отмена</button>
+        <button class="primary-btn" id="btn-parse-text">Рассчитать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка подтверждения скана (чек / полки / блюдо) -->
+  <div class="sheet-backdrop" id="preview-sheet">
+    <div class="sheet tall">
+      <div class="sheet-handle"></div>
+      <h3 id="preview-title">Проверка</h3>
+      <p class="muted" id="preview-subtitle"></p>
+      <div id="preview-items" class="stack-list scroll-list"></div>
+      <div class="preview-summary" id="preview-summary"></div>
+      <div class="sheet-actions">
+        <button class="ghost-btn" data-close="preview-sheet">Отмена</button>
+        <button class="primary-btn" id="btn-confirm-preview">Подтвердить</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/app.js?v=1"></script>
+</body>
+</html>
