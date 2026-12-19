@@ -1,4 +1,10 @@
-venv/
 .env
-*.db
+venv/
 __pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+fridge.db
+fridge.db-wal
+fridge.db-shm
+*.zip

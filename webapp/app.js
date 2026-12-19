@@ -394,15 +394,24 @@ function openPreview(data) {
     .filter((i) => data.image_type === "receipt" ? i.is_food !== false : true)
     .map((item) => {
       let detail = "";
+      const unit = item.unit || "";
       if (data.image_type === "meal") {
-        detail = item.in_fridge
-          ? `-${Math.round(item.quantity)} ${item.unit} (останется ${Math.round(item.projected_qty)})`
-          : `~${Math.round(item.quantity)} ${item.unit} (учту только КБЖВ)`;
+        if (item.in_fridge && !item.unit_mismatch) {
+          detail = `-${Math.round(item.quantity)} ${unit} (останется ${Math.round(item.projected_qty)})`;
+        } else if (item.unit_mismatch) {
+          detail = `~${Math.round(item.quantity)} ${unit} (другие ед. изм., учту КБЖВ)`;
+        } else {
+          detail = `~${Math.round(item.quantity)} ${unit} (учту только КБЖВ)`;
+        }
       } else {
         const priceStr = item.price ? ` • ${Number(item.price).toFixed(2)} zł` : "";
-        detail = item.in_fridge
-          ? `+${Math.round(item.quantity)} ${item.unit} (станет ${Math.round(item.projected_qty)})${priceStr}`
-          : `${Math.round(item.quantity)} ${item.unit} • Б: ${Number(item.protein_100g).toFixed(1)}г${priceStr}`;
+        if (item.in_fridge && !item.unit_mismatch) {
+          detail = `+${Math.round(item.quantity)} ${unit} (станет ${Math.round(item.projected_qty)})${priceStr}`;
+        } else if (item.unit_mismatch) {
+          detail = `+${Math.round(item.quantity)} ${unit} (другие ед. изм., сохраню отдельно)${priceStr}`;
+        } else {
+          detail = `${Math.round(item.quantity)} ${unit} • Б: ${Number(item.protein_100g).toFixed(1)}г${priceStr}`;
+        }
       }
       return `
         <div class="item-card">
